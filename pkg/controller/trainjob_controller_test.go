@@ -518,3 +518,63 @@ func TestReconcileObjects(t *testing.T) {
 		})
 	}
 }
+
+func TestSetSuspendedCondition(t *testing.T) {
+	condition := func(conditionType string, status metav1.ConditionStatus) metav1.Condition {
+		return metav1.Condition{Type: conditionType, Status: status}
+	}
+	cases := map[string]struct {
+		suspend        bool
+		conditions     []metav1.Condition
+		wantConditions []metav1.Condition
+	}{
+		"running TrainJob is suspended": {
+			suspend:        true,
+			wantConditions: []metav1.Condition{condition(trainer.TrainJobSuspended, metav1.ConditionTrue)},
+		},
+		"suspended TrainJob is resumed": {
+			conditions:     []metav1.Condition{condition(trainer.TrainJobSuspended, metav1.ConditionTrue)},
+			wantConditions: []metav1.Condition{condition(trainer.TrainJobSuspended, metav1.ConditionFalse)},
+		},
+		"completed TrainJob is not suspended": {
+			suspend:        true,
+			conditions:     []metav1.Condition{condition(trainer.TrainJobComplete, metav1.ConditionTrue)},
+			wantConditions: []metav1.Condition{condition(trainer.TrainJobComplete, metav1.ConditionTrue)},
+		},
+		"failed TrainJob that was resumed before is not suspended again": {
+			suspend: true,
+			conditions: []metav1.Condition{
+				condition(trainer.TrainJobSuspended, metav1.ConditionFalse),
+				condition(trainer.TrainJobFailed, metav1.ConditionTrue),
+			},
+			wantConditions: []metav1.Condition{
+				condition(trainer.TrainJobSuspended, metav1.ConditionFalse),
+				condition(trainer.TrainJobFailed, metav1.ConditionTrue),
+			},
+		},
+		"completed TrainJob that was wrongly marked as suspended is corrected": {
+			suspend: true,
+			conditions: []metav1.Condition{
+				condition(trainer.TrainJobSuspended, metav1.ConditionTrue),
+				condition(trainer.TrainJobComplete, metav1.ConditionTrue),
+			},
+			wantConditions: []metav1.Condition{
+				condition(trainer.TrainJobSuspended, metav1.ConditionFalse),
+				condition(trainer.TrainJobComplete, metav1.ConditionTrue),
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			trainJob := utiltesting.MakeTrainJobWrapper(metav1.NamespaceDefault, "test-job").
+				Suspend(tc.suspend).
+				Conditions(tc.conditions...).
+				Obj()
+			setSuspendedCondition(trainJob)
+			if diff := cmp.Diff(tc.wantConditions, trainJob.Status.Conditions,
+				cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime", "Reason", "Message")); diff != "" {
+				t.Errorf("Unexpected conditions (-want,+got):\n%s", diff)
+			}
+		})
+	}
+}

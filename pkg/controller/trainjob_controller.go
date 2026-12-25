@@ -240,7 +240,8 @@ func (r *TrainJobReconciler) Generic(e event.TypedGenericEvent[*trainer.TrainJob
 func setSuspendedCondition(trainJob *trainer.TrainJob) {
 	var newCond metav1.Condition
 	switch {
-	case ptr.Deref(trainJob.Spec.Suspend, false):
+	// A finished TrainJob has nothing left to suspend, so it must not be reported as suspended.
+	case ptr.Deref(trainJob.Spec.Suspend, false) && !trainjob.IsTrainJobFinished(trainJob):
 		newCond = metav1.Condition{
 			Type:    trainer.TrainJobSuspended,
 			Status:  metav1.ConditionTrue,
